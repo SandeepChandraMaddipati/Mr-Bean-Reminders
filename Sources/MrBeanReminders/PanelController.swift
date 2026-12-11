@@ -11,6 +11,17 @@ final class PanelController {
     private var hideWork: DispatchWorkItem?
     private let defaults = UserDefaults.standard
 
+    private struct QueuedCard {
+        let reminder: Reminder
+        let duration: TimeInterval
+    }
+
+    /// Cards wait here, so two reminders that fall together both show up.
+    private var queue: [QueuedCard] = []
+    private var showingCard = false
+    /// Test hook: called for each card that goes on screen.
+    var onPresent: ((String) -> Void)?
+
     private var dragStartOrigin: NSPoint?
     private var lastTranslation: CGSize = .zero
 
@@ -49,7 +60,25 @@ final class PanelController {
 
     // MARK: - Show
 
+    /// Adds a card to the queue. Each card gets its own time on screen.
     func show(_ reminder: Reminder, duration: TimeInterval = 3.0) {
+        queue.removeAll { $0.reminder.id == reminder.id }
+        queue.append(QueuedCard(reminder: reminder, duration: duration))
+        if queue.count > 4 { queue.removeFirst(queue.count - 4) }
+        if !showingCard { presentNext() }
+    }
+
+    private func presentNext() {
+        guard !queue.isEmpty else {
+            showingCard = false
+            return
+        }
+        let card = queue.removeFirst()
+        showingCard = true
+        present(card.reminder, duration: card.duration)
+    }
+
+    private func present(_ reminder: Reminder, duration: TimeInterval) {
         let view = ReminderCardView(
             reminder: reminder,
             duration: duration,
@@ -72,7 +101,8 @@ final class PanelController {
             panel.orderFrontRegardless()
         } else {
             panel.alphaValue = 0
-            panel.makeKeyAndOrderFront(nil)
+            // Order front even when another app is active.
+            panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.14
                 panel.animator().alphaValue = 1
@@ -80,19 +110,40 @@ final class PanelController {
         }
 
         scheduleHide(after: duration)
+        AppLog.write("card up: \(reminder.title)")
+        onPresent?(reminder.title)
     }
 
+    /// Ends the current card and shows the next card in the queue, if any.
     func dismiss() {
         hideWork?.cancel()
         hideWork = nil
-        guard panel.isVisible else { return }
+        hideCard()
+    }
+
+    private func hideCard() {
+        guard panel.isVisible else {
+            showingCard = false
+            presentNext()
+            return
+        }
+        guard panel.alphaValue > 0.01 else {
+            panel.orderOut(nil)
+            showingCard = false
+            presentNext()
+            return
+        }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.16
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self else { return }
-            if self.panel.alphaValue < 0.05 {
-                self.panel.orderOut(nil)
+            Task { @MainActor in
+                if self.panel.alphaValue < 0.05 {
+                    self.panel.orderOut(nil)
+                }
+                self.showingCard = false
+                self.presentNext()
             }
         })
     }

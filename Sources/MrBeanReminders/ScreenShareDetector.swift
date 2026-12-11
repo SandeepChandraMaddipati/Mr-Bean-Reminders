@@ -9,30 +9,20 @@ enum ScreenShareDetector {
         "com.apple.ScreenSharing",
         "com.apple.ScreenSharingClient",
         "com.apple.remotemanagement",
-        "us.zoom.xos",
-        "com.microsoft.teams2",
-        "com.microsoft.teams",
-        "com.webex.meetingmanager",
-        "com.cisco.webexmeetingsapp",
-        "com.amazon.chime",
-        "com.bluejeans.app",
-        "com.gotomeeting.GoToMeeting",
-        "com.apple.QuickTimePlayerX",
-        "com.obsproject.obs-studio",
         "com.teamviewer.TeamViewer",
         "com.anydesk.AnyDesk",
-        "com.rustdesk.RustDesk"
+        "com.rustdesk.RustDesk",
+        "com.obsproject.obs-studio"
     ]
 
     private static let ownerKeywords = [
-        "screen sharing", "Screen Sharing", "screencast", "VNC", "QuickTime Player",
-        "OBS", "TeamViewer", "AnyDesk", "RustDesk"
+        "screen sharing", "screencast", "VNC"
     ]
 
     private static let titleKeywords = [
         "Meet -", "Meet –", "Google Meet", "Zoom Meeting", "Zoom Webinar",
-        "Teams Meeting", "Microsoft Teams", "Webex Meeting", "is sharing",
-        "is presenting", "Screen Recording", "Screen Sharing"
+        "Teams Meeting", "Webex Meeting", "is sharing",
+        "is presenting", "Screen Recording", "Movie Recording", "Screen Sharing"
     ]
 
     static func isSharing() -> Bool {

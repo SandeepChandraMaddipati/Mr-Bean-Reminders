@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum IntervalUnit: String, CaseIterable, Identifiable {
@@ -118,8 +119,22 @@ struct SettingsView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             Text("The card returns to the top center.")
+                        }
+
+                        HStack(spacing: 12) {
+                            Text(lastCardText)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            Text(shareText)
+                                .font(.caption)
+                                .foregroundStyle(store.isScreenSharing ? Color.orange : Color.secondary)
+                            Spacer()
+                            Button("Show log file") {
+                                NSWorkspace.shared.activateFileViewerSelecting([AppLog.url])
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(AppLog.url.path)
                         }
                     }
                     .padding(6)
@@ -191,6 +206,17 @@ struct SettingsView: View {
         let minutes = seconds / 60
         if minutes < 60 { return seconds % 60 > 0 ? "in \(minutes)m \(seconds % 60)s" : "in \(minutes)m" }
         return "in \(minutes / 60)h \(minutes % 60)m"
+    }
+
+    private var lastCardText: String {
+        guard let date = store.lastFireAt else { return "Last card: not yet" }
+        return "Last card: \(date.formatted(date: .omitted, time: .standard)) · \(store.lastFireTitle)"
+    }
+
+    private var shareText: String {
+        guard store.isScreenSharing else { return "Screen share: none" }
+        let reason = store.shareReason ?? "detected"
+        return store.hideDuringScreenShare ? "Hidden while sharing: \(reason)" : "Sharing: \(reason)"
     }
 
     private var pausePresets: [(Double, String)] {

@@ -29,12 +29,18 @@ final class ReminderStore: ObservableObject {
     @Published private(set) var isScreenSharing: Bool = false
     /// Next fire time for each reminder. Used by the settings window to show a countdown.
     @Published private(set) var nextFireDates: [UUID: Date] = [:]
+    /// Last card that came, plus the screen share reason. Shown in Settings.
+    @Published private(set) var lastFireAt: Date?
+    @Published private(set) var lastFireTitle: String = ""
+    @Published private(set) var shareReason: String?
 
     /// Called when a reminder must be shown. Set by the app delegate.
     var onFire: ((Reminder) -> Void)?
 
     private var nextFire: [UUID: Date] = [:]
     private var knownIntervals: [UUID: Int] = [:]
+    /// Reminders held back because a screen share is running. They come after it.
+    private var waitingForShare: Set<UUID> = []
     private var publishedSeconds: [UUID: Int] = [:]
     private var timer: Timer?
     private var lastShareCheck = Date.distantPast
@@ -144,6 +150,19 @@ final class ReminderStore: ObservableObject {
         pausedUntil = nil
     }
 
+    /// After the Mac wakes up, start the timers again from now.
+    /// Without this, all reminders that fell on the sleep time come at once.
+    func handleWake() {
+        waitingForShare.removeAll()
+        lastShareCheck = .distantPast
+        if hideDuringScreenShare {
+            isScreenSharing = ScreenShareDetector.isSharing()
+        }
+        rescheduleAll()
+        publishNextFireDates()
+        AppLog.write("wake: timers started again for \(reminders.filter(\.isEnabled).count) reminders")
+    }
+
     // MARK: - Actions
 
     func sendNow(_ reminder: Reminder) {
@@ -166,6 +185,7 @@ final class ReminderStore: ObservableObject {
         reminders.removeAll { $0.id == id }
         nextFire[id] = nil
         knownIntervals[id] = nil
+        waitingForShare.remove(id)
     }
 
     // MARK: - Scheduling
@@ -186,7 +206,9 @@ final class ReminderStore: ObservableObject {
             let sharing = reason != nil
             if sharing != isScreenSharing {
                 isScreenSharing = sharing
+                shareReason = reason
                 log.info("screen share changed: \(reason ?? "none", privacy: .public)")
+                AppLog.write("screen share: \(reason ?? "none") -> hide=\(sharing && hideDuringScreenShare)")
             }
             if let reason { log.debug("sharing: \(reason, privacy: .public)") }
         }
@@ -200,6 +222,7 @@ final class ReminderStore: ObservableObject {
         for reminder in reminders {
             guard reminder.isEnabled else {
                 nextFire[reminder.id] = nil
+                waitingForShare.remove(reminder.id)
                 continue
             }
 
@@ -216,11 +239,21 @@ final class ReminderStore: ObservableObject {
             }
 
             if now >= next {
-                nextFire[reminder.id] = now.addingTimeInterval(Double(reminder.intervalSeconds))
+                // Never lose a reminder during a screen share: keep it due and
+                // look again in a few seconds, so it comes right after the share ends.
                 if hideDuringScreenShare && isScreenSharing {
-                    log.info("skip \(reminder.title, privacy: .public): screen share")
+                    nextFire[reminder.id] = now.addingTimeInterval(5)
+                    if waitingForShare.insert(reminder.id).inserted {
+                        log.info("hold \(reminder.title, privacy: .public): screen share")
+                        AppLog.write("hold \(reminder.title): screen share (will come after it ends)")
+                    }
                     continue
                 }
+                waitingForShare.remove(reminder.id)
+                nextFire[reminder.id] = now.addingTimeInterval(Double(reminder.intervalSeconds))
+                lastFireAt = now
+                lastFireTitle = reminder.title
+                AppLog.write("fire \(reminder.title) every \(reminder.intervalSeconds)s")
                 onFire?(reminder)
             }
         }
@@ -228,6 +261,7 @@ final class ReminderStore: ObservableObject {
         let validIDs = Set(reminders.map(\.id))
         nextFire = nextFire.filter { validIDs.contains($0.key) }
         knownIntervals = knownIntervals.filter { validIDs.contains($0.key) }
+        waitingForShare = waitingForShare.filter { validIDs.contains($0) }
         publishNextFireDates()
     }
 

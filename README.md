@@ -34,6 +34,7 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - Comes to the top center of the screen the first time.
 - Shows above all normal app windows.
 - Stays for 3 seconds, with a thin progress bar.
+- If two reminders fall at the same time, both come: the cards show one after the other.
 - Has a × button to close it early.
 - Small size: 306 × 46.
 - A small drag handle sits on the right edge of the card. Press it and drag the card anywhere.
@@ -51,11 +52,21 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 
 ### Screen sharing
 - Option **Hide reminders while screen sharing**, on by default.
-- Checks for meeting apps: Zoom, Microsoft Teams, Webex, BlueJeans, GoToMeeting,
-  Screen Sharing, QuickTime Player, OBS, TeamViewer, AnyDesk, RustDesk.
-- Checks window titles for: "Meet -", "Zoom Meeting", "Teams Meeting",
-  "Webex Meeting", "is sharing", "is presenting", "Screen Recording", "Screen Sharing".
+- Only runs of screen share and remote control apps count at once: Screen Sharing,
+  TeamViewer, AnyDesk, RustDesk, OBS.
+- Meeting apps (Zoom, Teams, Webex, Meet) count only when a window title shows a live
+  share or a meeting: "Zoom Meeting", "Teams Meeting", "Webex Meeting", "Meet -",
+  "is sharing", "is presenting", "Screen Recording", "Screen Sharing".
+- A card that falls during a share is kept, not dropped. It comes as soon as the share ends.
+- After the Mac sleeps, the timers start again from that moment, so a pile of old cards
+  does not come at once.
 - This is a best guess. macOS has no official signal for an active screen share.
+- Settings shows "Screen share: none" or the reason, so you can see why a card is hidden.
+
+### If a card does not come
+- Settings shows "Last card: <time> · <title>" and a **Show log file** button.
+- The log is at `~/Library/Logs/MrBeanReminders.log`. It lists each card, each held card and each wake.
+- Turn off **Hide reminders while screen sharing** to rule out the screen share check.
   For a sure result, use **Pause all** during a sharing call.
 
 ### Start at login

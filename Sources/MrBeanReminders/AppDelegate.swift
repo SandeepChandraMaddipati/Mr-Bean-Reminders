@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         stopSecondInstance()
 
+        AppLog.trimIfNeeded()
+        AppLog.write("launch \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") on macOS \(ProcessInfo.processInfo.operatingSystemVersionString), reminders=\(store.reminders.count), paused=\(store.isPaused), hideDuringShare=\(store.hideDuringScreenShare)")
+
         // Keep timers on time in the background; without this macOS can slow them down.
         powerActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .suddenTerminationDisabled],
@@ -36,6 +39,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: .resetCardPosition, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.panel.resetPosition() }
+        }
+
+        // Sleep stops the timers. Start them again on wake.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                AppLog.write("system woke up")
+                self?.store.handleWake()
+            }
         }
 
         NotificationCenter.default.addObserver(
@@ -103,6 +116,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for sub in view.subviews { scrollToBottom(sub) }
     }
 
+    /// Test: three cards that come together must all show, one after another.
+    private func runQueueTest() {
+        guard store.reminders.count >= 3 else { return }
+        var times: [Date] = []
+        let started = Date()
+        panel.onPresent = { title in
+            times.append(Date())
+            print(String(format: "selftest: card %.1fs %@", Date().timeIntervalSince(started), title))
+        }
+        let list = Array(store.reminders.prefix(3))
+        for (index, reminder) in list.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.1) {
+                self.panel.show(reminder, duration: 1.0)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            let gaps = zip(times.dropFirst(), times).map { $0.timeIntervalSince($1) }
+            print("selftest: cards=\(times.count) gaps=\(gaps.map { String(format: "%.2f", $0) })")
+            NSApp.terminate(nil)
+        }
+    }
+
     private func applyLoginPreference(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: "mb.startAtLogin")
         do {
@@ -126,6 +161,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if ProcessInfo.processInfo.environment["MB_TIMER_TEST"] != nil {
             runTimerTest()
+            return
+        }
+        if ProcessInfo.processInfo.environment["MB_QUEUE_TEST"] != nil {
+            runQueueTest()
             return
         }
         store.sendTest()
