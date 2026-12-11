@@ -66,6 +66,14 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - No internet, no account, no analytics, no screen recording.
 - All data stays on your Mac, in the app's own settings store.
 
+### Install on another Mac
+- Open the DMG, then drag **Mr Bean Reminders** into **Applications** before you open it.
+- The app is signed locally, not by Apple. If macOS says it cannot check the app:
+  right-click the app, choose **Open**, then choose **Open** again.
+- If it still does not open, run in Terminal:
+  `xattr -dr com.apple.quarantine "/Applications/Mr Bean Reminders.app"`
+- The picture for Mr Bean is read from inside the app bundle. The app needs no other file.
+
 ### Other
 - Universal build: runs on Apple Silicon and Intel Macs.
 - Needs macOS 13 or later.

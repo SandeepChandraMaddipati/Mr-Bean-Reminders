@@ -32,6 +32,8 @@ fi
 if [ -d "$RES_BUNDLE" ]; then
   cp -R "$RES_BUNDLE" "$APP/Contents/Resources/"
 fi
+# Also put the picture next to the app resources, so it is always found.
+cp "Sources/MrBeanReminders/Resources/mrbean.jpg" "$APP/Contents/Resources/mrbean.jpg"
 
 echo "==> Building app icon"
 ICONSET="$(mktemp -d)/AppIcon.iconset"
