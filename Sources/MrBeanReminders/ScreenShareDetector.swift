@@ -1,9 +1,12 @@
 import AppKit
+import CoreAudio
 import CoreGraphics
 
-/// Best effort check for an active screen share or screen recording.
-/// macOS has no public API that reports this, so we look at known meeting apps
-/// and at window titles that meetings use.
+/// Best effort check for an active screen share, screen recording or call.
+/// macOS has no public API that reports "you are sharing your screen", so we look at:
+/// 1. remote control and screen sharing apps,
+/// 2. window titles (only readable with the Screen Recording permission),
+/// 3. which apps hold the microphone (works with no permission).
 enum ScreenShareDetector {
     private static let sharingBundleIDs: Set<String> = [
         "com.apple.ScreenSharing",
@@ -21,15 +24,42 @@ enum ScreenShareDetector {
 
     private static let titleKeywords = [
         "Meet -", "Meet –", "Google Meet", "Zoom Meeting", "Zoom Webinar",
-        "Teams Meeting", "Webex Meeting", "is sharing",
-        "is presenting", "Screen Recording", "Movie Recording", "Screen Sharing"
+        "Teams Meeting", "Webex Meeting", "is sharing", "is presenting",
+        "Screen Recording", "Movie Recording", "Screen Sharing",
+        // The small floating bars that meeting apps show only while you present.
+        "sharing toolbar", "zoom share", "is sharing your screen",
+        "is sharing a tab", "is sharing a window", "presenting your screen",
+        "screen is being shared", "you're sharing"
+    ]
+
+    /// Apps that hold the microphone while you are in a call, and so while you share.
+    /// Matched by bundle ID prefix, because apps capture through helper processes.
+    private static let callApps: [(prefix: String, name: String)] = [
+        ("com.microsoft.teams", "Microsoft Teams"),
+        ("com.microsoft.teams2", "Microsoft Teams"),
+        ("us.zoom.xos", "Zoom"),
+        ("cisco-systems.spark", "Webex"),
+        ("com.cisco.webexmeetingsapp", "Webex"),
+        ("com.webex.meetingmanager", "Webex"),
+        ("com.apple.facetime", "FaceTime"),
+        ("com.logmein.gotomeeting", "GoTo Meeting"),
+        ("com.logmein.goto", "GoTo Meeting"),
+        ("com.hnc.discord", "Discord"),
+        ("com.tinyspeck.slackmacgap", "Slack"),
+        // Browser meetings: Google Meet, Teams on the web, and so on.
+        ("com.google.chrome", "a browser meeting"),
+        ("company.thebrowser", "a browser meeting"),
+        ("com.apple.safari", "a browser meeting"),
+        ("com.microsoft.edgemac", "a browser meeting"),
+        ("org.mozilla.firefox", "a browser meeting"),
+        ("com.brave.browser", "a browser meeting")
     ]
 
     static func isSharing() -> Bool {
         matchReason() != nil
     }
 
-    /// Returns what looks like a screen share, or nil.
+    /// Returns what looks like a screen share or call, or nil.
     static func matchReason() -> String? {
         let ownName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Mr Bean Reminders"
 
@@ -38,6 +68,12 @@ enum ScreenShareDetector {
             if sharingBundleIDs.contains(bundleID) {
                 return "app \(app.localizedName ?? bundleID)"
             }
+        }
+
+        // A meeting app that is using the microphone is in a call, so a share can be live.
+        // This needs no permission, which matters because window titles do.
+        if let caller = appUsingMicrophone() {
+            return "call \(caller)"
         }
 
         guard let windows = CGWindowListCopyWindowInfo(
@@ -57,5 +93,81 @@ enum ScreenShareDetector {
             }
         }
         return nil
+    }
+
+    // MARK: - Microphone check
+
+    /// Name of a call app that is using the microphone now, or nil.
+    /// CoreAudio reports microphone use for other apps without a permission prompt.
+    private static func appUsingMicrophone() -> String? {
+        guard #available(macOS 14.4, *) else { return nil }
+        for object in audioProcesses() where isRunningInput(object) {
+            guard let id = audioBundleID(object),
+                  let name = callAppName(for: id) else { continue }
+            return name
+        }
+        return nil
+    }
+
+    private static func callAppName(for bundleID: String) -> String? {
+        let lower = bundleID.lowercased()
+        for app in callApps {
+            if lower == app.prefix || lower.hasPrefix(app.prefix + ".") {
+                return app.name
+            }
+        }
+        return nil
+    }
+
+    @available(macOS 14.4, *)
+    private static func audioProcesses() -> [AudioObjectID] {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size
+        ) == noErr, size > 0 else { return [] }
+
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var objects = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &objects
+        ) == noErr else { return [] }
+        return objects
+    }
+
+    @available(macOS 14.4, *)
+    private static func isRunningInput(_ object: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyIsRunningInput,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else {
+            return false
+        }
+        return value != 0
+    }
+
+    @available(macOS 14.4, *)
+    private static func audioBundleID(_ object: AudioObjectID) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyBundleID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var unmanaged: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = withUnsafeMutablePointer(to: &unmanaged) {
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0)
+        }
+        guard status == noErr, let bundleID = unmanaged?.takeRetainedValue() as String?,
+              !bundleID.isEmpty else { return nil }
+        return bundleID
     }
 }

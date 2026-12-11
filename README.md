@@ -51,12 +51,17 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - A pause stays in place after a restart until the time runs out.
 
 ### Screen sharing
-- Option **Hide reminders while screen sharing**, on by default.
-- Only runs of screen share and remote control apps count at once: Screen Sharing,
+- The card never goes into a screen share, recording or screenshot. macOS leaves it out
+  of every capture, so other people on a Teams, Zoom or Meet call never see it.
+- Option **Hide reminders while screen sharing**, on by default. It hides the card on
+  your own screen too, during a share or a call.
+- Runs of screen share and remote control apps count at once: Screen Sharing,
   TeamViewer, AnyDesk, RustDesk, OBS.
-- Meeting apps (Zoom, Teams, Webex, Meet) count only when a window title shows a live
-  share or a meeting: "Zoom Meeting", "Teams Meeting", "Webex Meeting", "Meet -",
-  "is sharing", "is presenting", "Screen Recording", "Screen Sharing".
+- Meeting apps (Teams, Zoom, Webex, Meet, Discord, Slack, FaceTime) count while they use
+  the microphone, which is true for the whole call and needs no extra permission.
+- A window title also counts when it shows "is sharing", "sharing toolbar" or
+  "Screen Recording". Window titles need the Screen Recording permission, so this is
+  only a fallback.
 - A card that falls during a share is kept, not dropped. It comes as soon as the share ends.
 - After the Mac sleeps, the timers start again from that moment, so a pile of old cards
   does not come at once.

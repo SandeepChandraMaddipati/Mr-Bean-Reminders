@@ -49,6 +49,9 @@ final class PanelController {
         panel.animationBehavior = .none
         panel.ignoresMouseEvents = false
         panel.becomesKeyOnlyIfNeeded = false
+        // Keep the card out of screen shares, recordings and screenshots,
+        // so other people on a call never see it.
+        panel.sharingType = .none
 
         // One time: move the card back to the default place, now top center.
         if !defaults.bool(forKey: "mb.positionV2") {
