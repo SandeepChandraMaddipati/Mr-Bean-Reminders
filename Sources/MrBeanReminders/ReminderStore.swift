@@ -146,6 +146,7 @@ final class ReminderStore: ObservableObject {
         applyShortMessages()
         applyNewDefaults()
         applyConfirmationDefaults()
+        applyMergedDefaults()
     }
 
     /// One time fix: older builds hid the card on your own screen during a
@@ -197,6 +198,27 @@ final class ReminderStore: ObservableObject {
         }
     }
 
+    /// One time: "Relax" is part of "Take a break" now, and both the break and
+    /// the posture reminder wait for Done.
+    private func applyMergedDefaults() {
+        guard !defaults.bool(forKey: "mb.defaultsV6") else { return }
+        defaults.set(true, forKey: "mb.defaultsV6")
+
+        let hadRelax = reminders.contains { $0.title == "Relax" }
+        reminders.removeAll { $0.title == "Relax" }
+
+        if let index = reminders.firstIndex(where: { $0.title == "Take a break" }) {
+            reminders[index].needsConfirmation = true
+            if hadRelax { reminders[index].detail = ReminderStore.breakReminder.detail }
+        } else if hadRelax {
+            reminders.append(ReminderStore.breakReminder)
+        }
+
+        if let index = reminders.firstIndex(where: { $0.title == "Fix your posture" }) {
+            reminders[index].needsConfirmation = true
+        }
+    }
+
     private func applyShortMessages() {
         var changed = false
         for index in reminders.indices {
@@ -213,6 +235,13 @@ final class ReminderStore: ObservableObject {
         intervalSeconds: 3600, needsConfirmation: true
     )
 
+    /// "Take a break" and "Relax" are one reminder now.
+    private static let breakReminder = Reminder(
+        emoji: "🧘", title: "Take a break",
+        detail: "Breathe slowly, then stand and walk a little.",
+        intervalSeconds: 7200, needsConfirmation: true
+    )
+
     private static let vitaminDReminder = Reminder(
         emoji: "💊", title: "Vitamin D tablet", detail: "Take your vitamin D tablet.",
         intervalSeconds: 604800, needsConfirmation: true,
@@ -227,11 +256,10 @@ final class ReminderStore: ObservableObject {
                  needsConfirmation: true),
         Reminder(emoji: "🔭", title: "Look far away",
                  detail: "Look 20 feet away for 20 seconds.", intervalSeconds: 1800),
-        Reminder(emoji: "🧘", title: "Take a break",
-                 detail: "Stand up and walk a little.", intervalSeconds: 7200),
+        breakReminder,
         Reminder(emoji: "🪑", title: "Fix your posture",
-                 detail: "Sit back and roll your shoulders.", intervalSeconds: 2700),
-        relaxReminder,
+                 detail: "Sit back and roll your shoulders.", intervalSeconds: 2700,
+                 needsConfirmation: true),
         vitaminDReminder
     ]
 

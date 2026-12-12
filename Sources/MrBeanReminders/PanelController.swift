@@ -105,6 +105,9 @@ final class PanelController {
 
         hideWork?.cancel()
         hideWork = nil
+        // Stop a fade that is still finishing for the last card, or it would
+        // hide this new card a moment after it came.
+        hideToken += 1
 
         if panel.isVisible && panel.alphaValue > 0.9 {
             // Card is already up: swap the content without a fade, so it does not flicker.
@@ -124,6 +127,15 @@ final class PanelController {
         }
         AppLog.write("card up: \(reminder.title)\(sticky ? " (waits for Done)" : "")")
         onPresent?(reminder.title)
+
+        // If the card landed on another Space (a full screen call, for example),
+        // put it in front again so the current screen shows it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.showingCard, self.panel.alphaValue > 0.5 else { return }
+            guard !self.panel.isOnActiveSpace else { return }
+            AppLog.write("card was on another space: \(reminder.title), showing it again")
+            self.panel.orderFrontRegardless()
+        }
     }
 
     /// Ends the current card and shows the next card in the queue, if any.
@@ -157,6 +169,8 @@ final class PanelController {
 
     private func finishHide(_ token: Int) {
         guard token == hideToken else { return }
+        // A card that waits for Done must not close by itself.
+        guard !currentSticky else { return }
         hideToken += 1
         panel.alphaValue = 0
         panel.orderOut(nil)
@@ -208,7 +222,10 @@ final class PanelController {
 
     private func scheduleHide(after seconds: TimeInterval = 3.0) {
         hideWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.currentSticky else { return }
+            self.dismiss()
+        }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }

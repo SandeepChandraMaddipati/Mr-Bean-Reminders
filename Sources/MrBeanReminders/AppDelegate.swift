@@ -10,11 +10,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var powerActivity: NSObjectProtocol?
+    private var heartbeat: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         stopSecondInstance()
 
         AppLog.trimIfNeeded()
+        checkLastRun()
         AppLog.write("launch \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") on macOS \(ProcessInfo.processInfo.operatingSystemVersionString), reminders=\(store.reminders.count), paused=\(store.isPaused), hideDuringShare=\(store.hideDuringScreenShare)")
 
         // Keep timers on time in the background; without this macOS can slow them down.
@@ -32,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                              sticky: reminder.needsConfirmation)
         }
         store.start()
+        startHeartbeat()
 
         setupStatusItem()
         setupMainMenu()
@@ -63,6 +66,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ProcessInfo.processInfo.environment["MB_SELFTEST"] != nil {
             runSelfTest()
         }
+    }
+
+    // MARK: - Proof that the app is alive
+
+    /// A marker file that lives while the app runs. If it is still there at the
+    /// next launch, the last run was killed or crashed, not quit.
+    private var runMarker: URL? {
+        guard let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask
+        ).first else { return nil }
+        return base.appendingPathComponent("MrBeanReminders/running.marker")
+    }
+
+    /// Test runs must not touch the marker of the real app.
+    private var isSelfTest: Bool {
+        ProcessInfo.processInfo.environment["MB_SELFTEST"] != nil
+    }
+
+    private func checkLastRun() {
+        guard !isSelfTest, let url = runMarker else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            AppLog.write("last run did not quit cleanly (killed or crashed)")
+        }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        FileManager.default.createFile(atPath: url.path, contents: Data())
+    }
+
+    private func clearRunMarker() {
+        guard !isSelfTest, let url = runMarker else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// One line a minute, so the log shows if the app stopped working during a call.
+    private func startHeartbeat() {
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                AppLog.write("alive: pid=\(getpid()) paused=\(self.store.isPaused) card=\(self.panel.isCardVisible) share=\(self.store.isScreenSharing)")
+            }
+        }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        heartbeat = timer
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppLog.write("quit: paused=\(store.isPaused) hideDuringShare=\(store.hideDuringScreenShare)")
+        clearRunMarker()
     }
 
     /// Only one copy may run, or you get two cards on screen.
@@ -144,9 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 1. Defaults
         let list = store.reminders
-        e2eCheck("default count is 7", list.count == 7, "got \(list.count)")
+        e2eCheck("default count is 6", list.count == 6, "got \(list.count)")
         gotoCheck("water asks for Done", list.first { $0.title == "Drink water" }?.needsConfirmation)
-        gotoCheck("relax asks for Done", list.first { $0.title == "Relax" }?.needsConfirmation)
+        gotoCheck("break asks for Done", list.first { $0.title == "Take a break" }?.needsConfirmation)
+        gotoCheck("posture asks for Done", list.first { $0.title == "Fix your posture" }?.needsConfirmation)
+        e2eCheck("relax is merged into break", !list.contains { $0.title == "Relax" })
         let vit = list.first { $0.title == "Vitamin D tablet" }
         e2eCheck("vitamin D is weekly", vit?.scheduleKind == .weekly)
         e2eCheck("vitamin D is Wednesday", vit?.weekdays == [4], "\(String(describing: vit?.weekdays))")
@@ -324,6 +379,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Test: a card that waits for Done stays until Done, even when it comes
+    /// right after a normal card that was fading away.
+    private func runStickyTest() {
+        store.pause(for: 3600)
+        guard let sticky = store.reminders.first(where: { $0.needsConfirmation }),
+              let quick = store.reminders.first(where: { !$0.needsConfirmation }) else {
+            print("selftest: sticky test needs two reminders")
+            NSApp.terminate(nil)
+            return
+        }
+        panel.show(quick, duration: 0.4, sticky: false)
+        // Show the Done card while the first one is still fading out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.panel.show(sticky, duration: 0, sticky: true)
+        }
+        for seconds in [1.0, 3.5, 6.0, 10.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                print("selftest: done card after \(seconds)s visible=\(self.panel.isCardVisible) \(self.panel.diagnostics)")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 11) {
+            self.panel.dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                print("selftest: done card after Done visible=\(self.panel.isCardVisible)")
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
     /// Test: a card that waits for Done stays up; a normal card goes by itself.
     private func runConfirmTest() {
         guard let stickyReminder = store.reminders.first(where: { $0.needsConfirmation }),
@@ -433,6 +517,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if ProcessInfo.processInfo.environment["MB_CONFIRM_TEST"] != nil {
             runConfirmTest()
+            return
+        }
+        if ProcessInfo.processInfo.environment["MB_STICKY_TEST"] != nil {
+            runStickyTest()
             return
         }
         if ProcessInfo.processInfo.environment["MB_SCHEDULE_TEST"] != nil {

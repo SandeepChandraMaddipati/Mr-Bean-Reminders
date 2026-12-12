@@ -23,65 +23,73 @@ struct ReminderCardView: View {
             mascot
                 .frame(width: 34, height: 34)
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 3) {
-                    Text(reminder.emoji)
-                        .font(.system(size: 11))
-                    Text(reminder.title)
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(red: 0.13, green: 0.18, blue: 0.21))
+            HStack(alignment: .center, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 3) {
+                        Text(reminder.emoji)
+                            .font(.system(size: 11))
+                        Text(reminder.title)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.13, green: 0.18, blue: 0.21))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 2)
+                        // A card that waits for Done has no small close button:
+                        // Done sits at the right corner and does the same thing.
+                        if !needsConfirmation {
+                            Button(action: onClose) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 6, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.45, green: 0.47, blue: 0.50))
+                                    .frame(width: 11, height: 11)
+                                    .background(Circle().fill(Color(red: 0.93, green: 0.92, blue: 0.90)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Close")
+                        }
+                    }
+
+                    Text(reminder.detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(red: 0.34, green: 0.38, blue: 0.42))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Spacer(minLength: 2)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 1)
+
                     if needsConfirmation {
-                        Button(action: onClose) {
-                            Text("Done")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Color.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(teal))
+                        Text("Click Done when finished")
+                            .font(.system(size: 8))
+                            .foregroundStyle(Color(red: 0.52, green: 0.50, blue: 0.46))
+                    } else {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color(red: 0.90, green: 0.89, blue: 0.86))
+                                Capsule().fill(teal).frame(width: max(0, geo.size.width * progress))
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help("Done")
+                        .frame(height: 2)
                     }
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 6, weight: .bold))
-                            .foregroundStyle(Color(red: 0.45, green: 0.47, blue: 0.50))
-                            .frame(width: 11, height: 11)
-                            .background(Circle().fill(Color(red: 0.93, green: 0.92, blue: 0.90)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close")
                 }
-
-                Text(reminder.detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 0.34, green: 0.38, blue: 0.42))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
                 if needsConfirmation {
-                    Text("Click Done when finished")
-                        .font(.system(size: 8))
-                        .foregroundStyle(Color(red: 0.52, green: 0.50, blue: 0.46))
-                } else {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color(red: 0.90, green: 0.89, blue: 0.86))
-                            Capsule().fill(teal).frame(width: max(0, geo.size.width * progress))
-                        }
+                    Button(action: onClose) {
+                        Text("Done")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(teal))
                     }
-                    .frame(height: 2)
+                    .buttonStyle(.plain)
+                    .help("Done")
                 }
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.white)

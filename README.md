@@ -22,7 +22,7 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - Blink your eyes — every 10 sec.
 - Drink water — every 1 hr.
 - Look far away — every 30 min.
-- Take a break — every 2 hr.
+- Take a break — every 2 hr. This is the old Relax reminder too.
 - Fix your posture and roll your shoulders — every 45 min.
 - Add your own reminder: emoji, title, message and interval.
 - Each reminder has its own switch, so you can turn it off without deleting it.
@@ -31,7 +31,7 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - Play the reminder at once with the ▶ button in Settings.
 - **Confirm** per reminder. Off: the card goes after 3 seconds. On: the card stays until you click **Done**.
 - **Repeat** per reminder: **Every** (sec, min, hr), **Weekly** (pick one or more days and a time), or **Monthly** (pick days, e.g. 1 and 15, and a time). Weekly and monthly fire at the chosen time.
-- Defaults: Drink water and Relax wait for **Done**. A **Vitamin D tablet** reminder comes every Wednesday at 11:00 and waits for **Done**.
+- Defaults: Drink water, Take a break and Fix your posture wait for **Done**. A **Vitamin D tablet** reminder comes every Wednesday at 11:00 and waits for **Done**.
 
 ### The reminder card
 - Comes to the top center of the screen the first time.
