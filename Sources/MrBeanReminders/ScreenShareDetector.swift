@@ -55,8 +55,50 @@ enum ScreenShareDetector {
         ("com.brave.browser", "a browser meeting")
     ]
 
+    /// One check at a time, always away from the main thread.
+    private static let work = DispatchQueue(
+        label: "com.sandeep.mrbeanreminders.screenshare", qos: .utility
+    )
+
+    /// Bundle IDs we already looked up, so we do not ask LaunchServices again.
+    private static var bundleIDCache: [pid_t: (id: String?, at: Date)] = [:]
+    private static let cacheLock = NSLock()
+
     static func isSharing() -> Bool {
         matchReason() != nil
+    }
+
+    /// Looks for a share on a background queue and calls back on the main thread.
+    ///
+    /// This must never run on the main thread. `NSRunningApplication.bundleIdentifier`
+    /// waits on a blocking LaunchServices call, and while another app captures the
+    /// screen that call can stall for a long time. On the main thread that freezes
+    /// the whole app: no reminders, no menu bar. So the check runs here instead.
+    static func matchReasonAsync(_ completion: @escaping @Sendable (String?) -> Void) {
+        work.async {
+            let reason = matchReason()
+            DispatchQueue.main.async { completion(reason) }
+        }
+    }
+
+    /// Bundle ID of a running app, cached for a minute.
+    /// The lookup is the slow call, so we keep the answer.
+    private static func bundleID(of app: NSRunningApplication) -> String? {
+        let pid = app.processIdentifier
+        cacheLock.lock()
+        if let hit = bundleIDCache[pid], Date().timeIntervalSince(hit.at) < 60 {
+            cacheLock.unlock()
+            return hit.id
+        }
+        cacheLock.unlock()
+
+        // Ask outside the lock: this call can block.
+        let id = app.bundleIdentifier
+        cacheLock.lock()
+        if bundleIDCache.count > 128 { bundleIDCache.removeAll() }
+        bundleIDCache[pid] = (id, Date())
+        cacheLock.unlock()
+        return id
     }
 
     /// Returns what looks like a screen share or call, or nil.
@@ -64,7 +106,8 @@ enum ScreenShareDetector {
         let ownName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Mr Bean Reminders"
 
         for app in NSWorkspace.shared.runningApplications {
-            guard let bundleID = app.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier else { continue }
+            guard !app.isTerminated, let bundleID = bundleID(of: app),
+                  bundleID != Bundle.main.bundleIdentifier else { continue }
             if sharingBundleIDs.contains(bundleID) {
                 return "app \(app.localizedName ?? bundleID)"
             }

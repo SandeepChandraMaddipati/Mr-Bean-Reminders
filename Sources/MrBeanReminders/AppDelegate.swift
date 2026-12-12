@@ -209,13 +209,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         e2eCheck("reset clears the place", panel.debugSavedPosition == "default top center", panel.debugSavedPosition)
         panel.dismiss()
 
-        // 7. Pause and resume
+        // 7. Pause and resume, and settings that must stay after a restart
         store.pause(for: 100)
         e2eCheck("pause works", store.isPaused)
+        e2eCheck("pause stays after reload", ReminderStore().isPaused)
         store.resume()
         e2eCheck("resume works", !store.isPaused)
+        store.hideDuringScreenShare = true
+        e2eCheck("hide option stays after reload", ReminderStore().hideDuringScreenShare)
+        store.hideDuringScreenShare = false
 
-        // 8. Longer checks, then the async part
+        // 8. The log keeps one day only
+        let testLog = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("mb_log_test.log")
+        let formatter = ISO8601DateFormatter()
+        let oldStamp = formatter.string(from: now.addingTimeInterval(-90000))
+        let freshStamp = formatter.string(from: now.addingTimeInterval(-60))
+        let text = "[\(oldStamp)] old line\n[\(freshStamp)] new line\n"
+        try? text.write(to: testLog, atomically: true, encoding: .utf8)
+        let keptLines = AppLog.trimFile(testLog, now: now)
+        let left = (try? String(contentsOf: testLog, encoding: .utf8)) ?? ""
+        e2eCheck("log keeps only the last day",
+                 keptLines == 1 && left.contains("new line") && !left.contains("old line"), left)
+        try? FileManager.default.removeItem(at: testLog)
+
+        // 9. Longer checks, then the async part
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.e2eAsync() }
     }
 
@@ -234,7 +252,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// The share check must return at once and answer on the main thread.
+    /// On the main thread it froze the whole app during a Teams share.
     private func e2eScreenShare() {
+        let started = Date()
+        ScreenShareDetector.matchReasonAsync { [weak self] _ in
+            let onMain = Thread.isMainThread
+            Task { @MainActor in
+                guard let self else { return }
+                self.e2eCheck("share check answers on the main thread", onMain)
+                self.e2eShareHold()
+            }
+        }
+        let took = Date().timeIntervalSince(started)
+        e2eCheck("share check returns at once", took < 0.05, "took \(took)s")
+    }
+
+    private func e2eShareHold() {
         store.hideDuringScreenShare = true
         store.debugSetSharing(true)
         var fires = 0

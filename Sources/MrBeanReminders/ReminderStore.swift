@@ -97,7 +97,10 @@ final class ReminderStore: ObservableObject {
     /// and screenshot by macOS, so you still get reminders during a call
     /// without other people seeing them. On hides the card on your screen too.
     @Published var hideDuringScreenShare: Bool = false {
-        didSet { save() }
+        didSet {
+            save()
+            if !hideDuringScreenShare { clearSharing() }
+        }
     }
     @Published private(set) var isScreenSharing: Bool = false
     /// Next fire time for each reminder. Used by the settings window to show a countdown.
@@ -117,7 +120,12 @@ final class ReminderStore: ObservableObject {
     private var waitingForShare: Set<UUID> = []
     private var publishedSeconds: [UUID: Int] = [:]
     private var timer: Timer?
+    /// While loading, do not save: saving writes the defaults before they are
+    /// read, which used to reset the hide option and the pause on every launch.
+    private var isLoading = true
     private var lastShareCheck = Date.distantPast
+    /// A share check is running on a background queue now.
+    private var shareCheckInFlight = false
     private let log = Logger(subsystem: "com.sandeep.mrbeanreminders", category: "store")
 
     private let defaults = UserDefaults.standard
@@ -133,9 +141,8 @@ final class ReminderStore: ObservableObject {
             reminders = ReminderStore.defaultReminders
         }
         applyShareDefault()
-        if hideDuringScreenShare {
-            isScreenSharing = ScreenShareDetector.isSharing()
-        }
+        // Look for a share on the first tick, away from the main thread.
+        lastShareCheck = .distantPast
         applyShortMessages()
         applyNewDefaults()
         applyConfirmationDefaults()
@@ -271,9 +278,7 @@ final class ReminderStore: ObservableObject {
     func handleWake() {
         waitingForShare.removeAll()
         lastShareCheck = .distantPast
-        if hideDuringScreenShare {
-            isScreenSharing = ScreenShareDetector.isSharing()
-        }
+        shareCheckInFlight = false
         rescheduleAll()
         publishNextFireDates()
         AppLog.write("wake: timers started again for \(reminders.filter(\.isEnabled).count) reminders")
@@ -301,6 +306,7 @@ final class ReminderStore: ObservableObject {
     func debugSetSharing(_ value: Bool?) {
         debugSharingOverride = value
         lastShareCheck = .distantPast
+        shareCheckInFlight = false
     }
 
     func debugForceDue(_ id: UUID) { nextFire[id] = Date.distantPast }
@@ -389,25 +395,7 @@ final class ReminderStore: ObservableObject {
 
         if now.timeIntervalSince(lastShareCheck) > 3 {
             lastShareCheck = now
-            let reason: String?
-            if let forced = debugSharingOverride {
-                reason = forced ? "test share" : nil
-            } else {
-                reason = hideDuringScreenShare ? ScreenShareDetector.matchReason() : nil
-            }
-            let sharing = reason != nil
-            if sharing != isScreenSharing {
-                isScreenSharing = sharing
-                shareReason = reason
-                log.info("screen share changed: \(reason ?? "none", privacy: .public)")
-                AppLog.write("screen share: \(reason ?? "none") -> hide=\(sharing && hideDuringScreenShare)")
-                // A share just ended: bring the held cards now, not after the retry gap.
-                if !sharing && !waitingForShare.isEmpty {
-                    for id in waitingForShare { nextFire[id] = now }
-                    waitingForShare.removeAll()
-                }
-            }
-            if let reason { log.debug("sharing: \(reason, privacy: .public)") }
+            checkSharing()
         }
 
         if let until = pausedUntil, now >= until {
@@ -462,6 +450,64 @@ final class ReminderStore: ObservableObject {
         publishNextFireDates()
     }
 
+    // MARK: - Screen share
+
+    /// Looks for a share without ever blocking the main thread. The check runs
+    /// on a background queue, because LaunchServices can stall during a share.
+    private func checkSharing() {
+        if let forced = debugSharingOverride {
+            setSharing(forced, reason: forced ? "test share" : nil)
+            return
+        }
+        guard hideDuringScreenShare else {
+            if isScreenSharing { clearSharing() }
+            return
+        }
+        // One check at a time. A slow check must not pile up.
+        guard !shareCheckInFlight else { return }
+        shareCheckInFlight = true
+        let started = Date()
+        ScreenShareDetector.matchReasonAsync { [weak self] reason in
+            Task { @MainActor in
+                guard let self else { return }
+                self.shareCheckInFlight = false
+                let took = Date().timeIntervalSince(started)
+                if took > 1.5 {
+                    AppLog.write("share check was slow: \(String(format: "%.1f", took))s")
+                }
+                guard self.hideDuringScreenShare else { return }
+                self.setSharing(reason != nil, reason: reason)
+            }
+        }
+    }
+
+    private func setSharing(_ sharing: Bool, reason: String?) {
+        if sharing == isScreenSharing {
+            if sharing { shareReason = reason }
+            return
+        }
+        isScreenSharing = sharing
+        shareReason = reason
+        log.info("screen share changed: \(reason ?? "none", privacy: .public)")
+        AppLog.write("screen share: \(reason ?? "none") -> hide=\(sharing && hideDuringScreenShare)")
+        // A share just ended: bring the held cards now, not after the retry gap.
+        if !sharing { releaseHeld() }
+    }
+
+    /// The hide option is off: forget any share and show held cards.
+    private func clearSharing() {
+        isScreenSharing = false
+        shareReason = nil
+        releaseHeld()
+    }
+
+    private func releaseHeld() {
+        guard !waitingForShare.isEmpty else { return }
+        let now = Date()
+        for id in waitingForShare { nextFire[id] = now }
+        waitingForShare.removeAll()
+    }
+
     private func describe(_ reminder: Reminder) -> String {
         switch reminder.scheduleKind {
         case .interval:
@@ -510,6 +556,7 @@ final class ReminderStore: ObservableObject {
     // MARK: - Storage
 
     private func save() {
+        guard !isLoading else { return }
         if let data = try? JSONEncoder().encode(reminders) {
             defaults.set(data, forKey: Key.reminders)
         }
@@ -530,5 +577,6 @@ final class ReminderStore: ObservableObject {
             let date = Date(timeIntervalSince1970: stamp)
             if date > Date() { pausedUntil = date }
         }
+        isLoading = false
     }
 }
