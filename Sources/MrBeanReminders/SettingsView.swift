@@ -99,7 +99,10 @@ struct SettingsView: View {
 
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Hide reminders while screen sharing", isOn: $store.hideDuringScreenShare)
+                        Toggle("Also hide reminders on my screen during a share", isOn: $store.hideDuringScreenShare)
+                        Text("Off by default. Reminders still come during a call or share. Other people never see the card, even when this is off.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Toggle("Start at login", isOn: $launchAtLogin)
                             .onChange(of: launchAtLogin) { newValue in
                                 NotificationCenter.default.post(name: .startAtLoginChanged, object: newValue)
@@ -109,7 +112,7 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         }
-                        Text("Each reminder shows for 3 seconds. Click × to close one early. Drag the card to move it. The app keeps running in the menu bar.")
+                        Text("Without Confirm, each card shows for 3 seconds. With Confirm, the card stays until you click Done. Click × to close a card early. Drag the card to move it. The app keeps running in the menu bar.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 8) {
@@ -151,7 +154,7 @@ struct SettingsView: View {
             }
             .padding(20)
         }
-        .frame(minWidth: 620, minHeight: 640)
+        .frame(minWidth: 660, minHeight: 640)
         .onAppear { launchAtLogin = LaunchAtLogin.isEnabled }
     }
 
@@ -205,7 +208,10 @@ struct SettingsView: View {
         if seconds < 60 { return "in \(seconds)s" }
         let minutes = seconds / 60
         if minutes < 60 { return seconds % 60 > 0 ? "in \(minutes)m \(seconds % 60)s" : "in \(minutes)m" }
-        return "in \(minutes / 60)h \(minutes % 60)m"
+        let hours = minutes / 60
+        if hours < 24 { return "in \(hours)h \(minutes % 60)m" }
+        let days = hours / 24
+        return "in \(days)d \(hours % 24)h"
     }
 
     private var lastCardText: String {
@@ -237,8 +243,10 @@ private struct ReminderRow: View {
 
     @State private var unit: IntervalUnit
     @State private var valueText: String = ""
+    @State private var monthDaysText: String = ""
     @State private var commitTask: Task<Void, Never>?
     @FocusState private var intervalFocused: Bool
+    @FocusState private var monthDaysFocused: Bool
 
     init(reminder: Binding<Reminder>, nextLabel: String,
          onDelete: @escaping () -> Void, onSend: @escaping () -> Void) {
@@ -247,11 +255,23 @@ private struct ReminderRow: View {
         self.onDelete = onDelete
         self.onSend = onSend
         let interval = reminder.wrappedValue.intervalSeconds
-        _unit = State(initialValue: IntervalUnit.best(for: interval))
-        _valueText = State(initialValue: String(max(1, interval / IntervalUnit.best(for: interval).multiplier)))
+        let best = IntervalUnit.best(for: interval)
+        _unit = State(initialValue: best)
+        _valueText = State(initialValue: String(max(1, interval / best.multiplier)))
+        _monthDaysText = State(initialValue: reminder.wrappedValue.monthDays.map(String.init).joined(separator: ", "))
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            topLine
+            scheduleLine
+        }
+        .padding(.vertical, 7)
+    }
+
+    // MARK: - Top line: switch, emoji, title, message, next, play, delete
+
+    private var topLine: some View {
         HStack(spacing: 8) {
             Toggle("", isOn: $reminder.isEnabled)
                 .labelsHidden()
@@ -272,6 +292,68 @@ private struct ReminderRow: View {
                     .font(.system(size: 11))
             }
 
+            Text(nextLabel)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 66, alignment: .leading)
+                .help("Time to the next reminder")
+
+            Button(action: onSend) {
+                Image(systemName: "play.circle")
+            }
+            .buttonStyle(.plain)
+            .help("Show this reminder now")
+
+            Button(action: onDelete) {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .help("Delete")
+        }
+    }
+
+    // MARK: - Schedule line: confirm, kind, controls
+
+    private var scheduleLine: some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: $reminder.needsConfirmation) {
+                Text("Confirm")
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .help("On: the card stays until you click Done. Off: the card goes after 3 seconds.")
+
+            Divider().frame(height: 16)
+
+            Picker("", selection: $reminder.scheduleKind) {
+                ForEach(ScheduleKind.allCases) { kind in
+                    Text(kind.label).tag(kind)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 92)
+
+            scheduleControls
+
+            Spacer(minLength: 4)
+        }
+        .padding(.leading, 44)
+    }
+
+    @ViewBuilder
+    private var scheduleControls: some View {
+        switch reminder.scheduleKind {
+        case .interval:
+            intervalControls
+        case .weekly:
+            weeklyControls
+        case .monthly:
+            monthlyControls
+        }
+    }
+
+    private var intervalControls: some View {
+        HStack(spacing: 6) {
             TextField("", text: $valueText)
                 .frame(width: 54)
                 .multilineTextAlignment(.trailing)
@@ -300,26 +382,95 @@ private struct ReminderRow: View {
                 valueText = String(max(1, reminder.intervalSeconds / newUnit.multiplier))
                 commitInterval()
             }
-
-            Text(nextLabel)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(width: 62, alignment: .leading)
-                .help("Time to the next reminder")
-
-            Button(action: onSend) {
-                Image(systemName: "play.circle")
-            }
-            .buttonStyle(.plain)
-            .help("Show this reminder now")
-
-            Button(action: onDelete) {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.plain)
-            .help("Delete")
         }
-        .padding(.vertical, 6)
+    }
+
+    private var weeklyControls: some View {
+        HStack(spacing: 3) {
+            ForEach(1...7, id: \.self) { day in
+                weekdayButton(day)
+            }
+            timeControls
+        }
+    }
+
+    private var monthlyControls: some View {
+        HStack(spacing: 4) {
+            Text("Days")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            TextField("1, 15", text: $monthDaysText)
+                .frame(width: 78)
+                .textFieldStyle(.roundedBorder)
+                .focused($monthDaysFocused)
+                .onSubmit { commitMonthDays() }
+                .onChange(of: monthDaysFocused) { focused in
+                    if !focused { commitMonthDays() }
+                }
+            timeControls
+        }
+    }
+
+    private func weekdayButton(_ day: Int) -> some View {
+        let on = reminder.weekdays.contains(day)
+        return Button {
+            toggleWeekday(day)
+        } label: {
+            Text(String(ReminderStore.weekdayName(day).prefix(1)))
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 17, height: 17)
+                .background(Circle().fill(on ? Color.accentColor : Color.gray.opacity(0.18)))
+                .foregroundStyle(on ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .help(ReminderStore.weekdayName(day))
+    }
+
+    private var timeControls: some View {
+        HStack(spacing: 2) {
+            Picker("", selection: $reminder.timeHour) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text(String(format: "%02d", hour)).tag(hour)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 54)
+
+            Text(":").font(.caption)
+
+            Picker("", selection: $reminder.timeMinute) {
+                ForEach(0..<60, id: \.self) { minute in
+                    Text(String(format: "%02d", minute)).tag(minute)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 54)
+        }
+    }
+
+    // MARK: - Editing
+
+    private func toggleWeekday(_ day: Int) {
+        if let index = reminder.weekdays.firstIndex(of: day) {
+            reminder.weekdays.remove(at: index)
+            if reminder.weekdays.isEmpty {
+                reminder.weekdays = [day]
+            }
+        } else {
+            reminder.weekdays.append(day)
+            reminder.weekdays.sort()
+        }
+    }
+
+    private func commitMonthDays() {
+        let days = monthDaysText
+            .split(whereSeparator: { $0 == "," || $0 == " " })
+            .compactMap { Int($0) }
+            .filter { (1...31).contains($0) }
+        if !days.isEmpty {
+            reminder.monthDays = Array(Set(days)).sorted()
+        }
     }
 
     /// Wait for a short pause in typing, so "15" is not applied as "1" on the way.

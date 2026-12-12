@@ -5,6 +5,8 @@ import SwiftUI
 struct ReminderCardView: View {
     let reminder: Reminder
     let duration: Double
+    /// Yes: show a Done button and no progress bar. The card stays until a click.
+    var needsConfirmation: Bool = false
     let onClose: () -> Void
     var onDragStart: () -> Void = {}
     var onDragChange: (CGSize) -> Void = { _ in }
@@ -31,6 +33,18 @@ struct ReminderCardView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 2)
+                    if needsConfirmation {
+                        Button(action: onClose) {
+                            Text("Done")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(teal))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Done")
+                    }
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 6, weight: .bold))
@@ -51,13 +65,19 @@ struct ReminderCardView: View {
 
                 Spacer(minLength: 1)
 
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color(red: 0.90, green: 0.89, blue: 0.86))
-                        Capsule().fill(teal).frame(width: max(0, geo.size.width * progress))
+                if needsConfirmation {
+                    Text("Click Done when finished")
+                        .font(.system(size: 8))
+                        .foregroundStyle(Color(red: 0.52, green: 0.50, blue: 0.46))
+                } else {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color(red: 0.90, green: 0.89, blue: 0.86))
+                            Capsule().fill(teal).frame(width: max(0, geo.size.width * progress))
+                        }
                     }
+                    .frame(height: 2)
                 }
-                .frame(height: 2)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -93,7 +113,9 @@ struct ReminderCardView: View {
         .opacity(appeared ? 1 : 0)
         .onAppear {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { appeared = true }
-            withAnimation(.linear(duration: duration)) { progress = 0 }
+            if !needsConfirmation {
+                withAnimation(.linear(duration: duration)) { progress = 0 }
+            }
         }
     }
 

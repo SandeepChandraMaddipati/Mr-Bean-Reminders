@@ -29,6 +29,9 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - Each interval is set in sec, min or hr. Edit it and the new time starts at once.
 - Each row shows the time to the next reminder (e.g. "in 3s"), so you can see the new interval working.
 - Play the reminder at once with the ▶ button in Settings.
+- **Confirm** per reminder. Off: the card goes after 3 seconds. On: the card stays until you click **Done**.
+- **Repeat** per reminder: **Every** (sec, min, hr), **Weekly** (pick one or more days and a time), or **Monthly** (pick days, e.g. 1 and 15, and a time). Weekly and monthly fire at the chosen time.
+- Defaults: Drink water and Relax wait for **Done**. A **Vitamin D tablet** reminder comes every Wednesday at 11:00 and waits for **Done**.
 
 ### The reminder card
 - Comes to the top center of the screen the first time.
@@ -53,8 +56,9 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 ### Screen sharing
 - The card never goes into a screen share, recording or screenshot. macOS leaves it out
   of every capture, so other people on a Teams, Zoom or Meet call never see it.
-- Option **Hide reminders while screen sharing**, on by default. It hides the card on
-  your own screen too, during a share or a call.
+- Reminders keep coming during a call or a screen share. You see the card; other people do not.
+- Option **Also hide reminders on my screen during a share**, off by default. Turn it on
+  if you want the card hidden on your own screen too during a share or a call.
 - Runs of screen share and remote control apps count at once: Screen Sharing,
   TeamViewer, AnyDesk, RustDesk, OBS.
 - Meeting apps (Teams, Zoom, Webex, Meet, Discord, Slack, FaceTime) count while they use
@@ -62,7 +66,8 @@ The app has no Dock icon. It runs in the menu bar: click the bell icon.
 - A window title also counts when it shows "is sharing", "sharing toolbar" or
   "Screen Recording". Window titles need the Screen Recording permission, so this is
   only a fallback.
-- A card that falls during a share is kept, not dropped. It comes as soon as the share ends.
+- If you turn on the hide option, a card that falls during a share is kept, not dropped.
+  It comes as soon as the share ends.
 - After the Mac sleeps, the timers start again from that moment, so a pile of old cards
   does not come at once.
 - This is a best guess. macOS has no official signal for an active screen share.

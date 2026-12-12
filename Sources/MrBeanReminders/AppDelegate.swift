@@ -27,7 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store.onFire = { [weak self] reminder in
             Logger(subsystem: "com.sandeep.mrbeanreminders", category: "fire")
                 .info("fire \(reminder.title, privacy: .public) every \(reminder.intervalSeconds, privacy: .public)s")
-            self?.panel.show(reminder, duration: self?.store.cardDuration(for: reminder) ?? 3.0)
+            self?.panel.show(reminder,
+                             duration: self?.store.cardDuration(for: reminder) ?? 3.0,
+                             sticky: reminder.needsConfirmation)
         }
         store.start()
 
@@ -116,6 +118,225 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for sub in view.subviews { scrollToBottom(sub) }
     }
 
+    // MARK: - End to end test
+
+    private var e2ePass = 0
+    private var e2eFail = 0
+
+    private func e2eCheck(_ name: String, _ ok: Bool, _ detail: String = "") {
+        if ok {
+            e2ePass += 1
+            print("E2E PASS \(name)")
+        } else {
+            e2eFail += 1
+            print("E2E FAIL \(name) \(detail)")
+        }
+    }
+
+    private func e2eSummary() {
+        print("E2E SUMMARY passed=\(e2ePass) failed=\(e2eFail)")
+        NSApp.terminate(nil)
+    }
+
+    private func runE2E() {
+        let cal = Calendar.current
+        let now = Date()
+
+        // 1. Defaults
+        let list = store.reminders
+        e2eCheck("default count is 7", list.count == 7, "got \(list.count)")
+        gotoCheck("water asks for Done", list.first { $0.title == "Drink water" }?.needsConfirmation)
+        gotoCheck("relax asks for Done", list.first { $0.title == "Relax" }?.needsConfirmation)
+        let vit = list.first { $0.title == "Vitamin D tablet" }
+        e2eCheck("vitamin D is weekly", vit?.scheduleKind == .weekly)
+        e2eCheck("vitamin D is Wednesday", vit?.weekdays == [4], "\(String(describing: vit?.weekdays))")
+        e2eCheck("vitamin D is 11:00", vit?.timeHour == 11 && vit?.timeMinute == 0)
+        e2eCheck("vitamin D asks for Done", vit?.needsConfirmation == true)
+
+        // 2. Schedule math
+        let weekly = Reminder(emoji: "", title: "W", detail: "", intervalSeconds: 0,
+                              scheduleKind: .weekly, weekdays: [4], timeHour: 11, timeMinute: 0)
+        let wn = store.debugNextFire(weekly)
+        e2eCheck("weekly next is Wednesday", cal.component(.weekday, from: wn) == 4, "\(wn)")
+        e2eCheck("weekly next is 11:00", cal.component(.hour, from: wn) == 11 && cal.component(.minute, from: wn) == 0)
+        e2eCheck("weekly next is future", wn > now)
+
+        let month1 = Reminder(emoji: "", title: "M1", detail: "", intervalSeconds: 0,
+                              scheduleKind: .monthly, monthDays: [1], timeHour: 9, timeMinute: 30)
+        let m1n = store.debugNextFire(month1)
+        e2eCheck("monthly once is day 1", cal.component(.day, from: m1n) == 1, "\(m1n)")
+        e2eCheck("monthly once is 09:30", cal.component(.hour, from: m1n) == 9 && cal.component(.minute, from: m1n) == 30)
+
+        let month2 = Reminder(emoji: "", title: "M2", detail: "", intervalSeconds: 0,
+                              scheduleKind: .monthly, monthDays: [1, 15], timeHour: 9, timeMinute: 30)
+        let m2day = cal.component(.day, from: store.debugNextFire(month2))
+        e2eCheck("monthly twice is day 1 or 15", m2day == 1 || m2day == 15, "day \(m2day)")
+
+        let month31 = Reminder(emoji: "", title: "M31", detail: "", intervalSeconds: 0,
+                               scheduleKind: .monthly, monthDays: [31], timeHour: 8, timeMinute: 0)
+        e2eCheck("monthly 31 uses a real 31st", cal.component(.day, from: store.debugNextFire(month31)) == 31)
+
+        let interval = Reminder(emoji: "", title: "I", detail: "", intervalSeconds: 7)
+        e2eCheck("interval is 7 sec ahead",
+                 abs(store.debugNextFire(interval, after: now).timeIntervalSince(now) - 7) < 0.5)
+        e2eCheck("all next times are in future",
+                 store.reminders.allSatisfy { store.debugNextFire($0) > now })
+
+        // 3. Add and delete
+        let countBefore = store.reminders.count
+        store.addReminder()
+        e2eCheck("add gives a new off reminder",
+                 store.reminders.count == countBefore + 1 && store.reminders.last?.isEnabled == false)
+        if let id = store.reminders.last?.id { store.remove(id) }
+        e2eCheck("delete removes it", store.reminders.count == countBefore)
+
+        // 4. Save and reload
+        store.reminders[0].title = "Persist check"
+        let reloaded = ReminderStore()
+        e2eCheck("reminder stays after reload", reloaded.reminders.first?.title == "Persist check")
+        store.reminders[0].title = list[0].title
+
+        // 5. The card stays out of every capture
+        e2eCheck("card is left out of captures", panel.debugSharingType == NSWindow.SharingType.none,
+                 "\(panel.debugSharingType.rawValue)")
+
+        // 6. Drag saves the place, reset clears it
+        panel.show(store.reminders[0], duration: 0.5)
+        e2eCheck("card starts at default place", panel.debugSavedPosition == "default top center", panel.debugSavedPosition)
+        panel.testDrag(by: CGSize(width: -140, height: -50))
+        e2eCheck("drag saves the place", panel.debugSavedPosition != "default top center", panel.debugSavedPosition)
+        panel.resetPosition()
+        e2eCheck("reset clears the place", panel.debugSavedPosition == "default top center", panel.debugSavedPosition)
+        panel.dismiss()
+
+        // 7. Pause and resume
+        store.pause(for: 100)
+        e2eCheck("pause works", store.isPaused)
+        store.resume()
+        e2eCheck("resume works", !store.isPaused)
+
+        // 8. Longer checks, then the async part
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.e2eAsync() }
+    }
+
+    private func gotoCheck(_ name: String, _ value: Bool?) {
+        e2eCheck(name, value == true)
+    }
+
+    private func e2eAsync() {
+        // Interval edit restarts the countdown.
+        store.reminders[0].intervalSeconds = 25
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            let next = self.store.nextFireDates[self.store.reminders[0].id]
+            let delta = next.map { $0.timeIntervalSinceNow } ?? -1
+            self.e2eCheck("interval edit restarts countdown", delta > 20 && delta < 30, "delta=\(delta)")
+            self.e2eScreenShare()
+        }
+    }
+
+    private func e2eScreenShare() {
+        store.hideDuringScreenShare = true
+        store.debugSetSharing(true)
+        var fires = 0
+        store.onFire = { _ in fires += 1 }
+        store.debugForceDue(store.reminders[0].id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            self.e2eCheck("card is held during a share", fires == 0, "fires=\(fires)")
+            self.store.debugSetSharing(false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                self.e2eCheck("held card comes after the share", fires >= 1, "fires=\(fires)")
+                self.store.hideDuringScreenShare = false
+                self.store.debugSetSharing(nil)
+                self.e2eCards()
+            }
+        }
+    }
+
+    private func e2eCards() {
+        store.pause(for: 3600)
+        guard let sticky = store.reminders.first(where: { $0.needsConfirmation }),
+              let quick = store.reminders.first(where: { !$0.needsConfirmation }) else {
+            e2eCheck("card test has both kinds", false)
+            e2eSummary()
+            return
+        }
+        panel.show(sticky, duration: 0.5, sticky: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
+            self.e2eCheck("Done card stays past 3 sec", self.panel.isCardVisible)
+            self.panel.dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                self.e2eCheck("Done card hides on click", !self.panel.isCardVisible)
+                self.panel.show(quick, duration: 1.0, sticky: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                    self.e2eCheck("normal card hides by itself", !self.panel.isCardVisible)
+                    self.e2eQueue()
+                }
+            }
+        }
+    }
+
+    private func e2eQueue() {
+        var presented = 0
+        panel.onPresent = { _ in presented += 1 }
+        let cards = Array(store.reminders.prefix(3))
+        for (index, reminder) in cards.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.1) {
+                self.panel.show(reminder, duration: 0.8)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            self.e2eCheck("cards that come together all show", presented == 3, "presented=\(presented)")
+            self.e2eSummary()
+        }
+    }
+
+    /// Test: a card that waits for Done stays up; a normal card goes by itself.
+    private func runConfirmTest() {
+        guard let stickyReminder = store.reminders.first(where: { $0.needsConfirmation }),
+              let quickReminder = store.reminders.first(where: { !$0.needsConfirmation }) else {
+            print("selftest: confirm test needs a yes and a no reminder")
+            NSApp.terminate(nil)
+            return
+        }
+        // Keep scheduled reminders out of this test, so only our cards show.
+        store.pause(for: 3600)
+        panel.show(stickyReminder, duration: 0.5, sticky: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            print("selftest: sticky visible after 4s=\(self.panel.isCardVisible) \(self.panel.diagnostics)")
+            self.panel.dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                print("selftest: sticky visible after Done=\(self.panel.isCardVisible) \(self.panel.diagnostics)")
+                self.panel.show(quickReminder, duration: 1.0, sticky: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    print("selftest: quick visible after 2.5s=\(self.panel.isCardVisible) \(self.panel.diagnostics)")
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    /// Test: weekly and monthly next times.
+    private func runScheduleTest() {
+        let weekly = Reminder(emoji: "💊", title: "Weekly Wed 11:00", detail: "",
+                              intervalSeconds: 0, scheduleKind: .weekly, weekdays: [4],
+                              timeHour: 11, timeMinute: 0)
+        let monthlyOnce = Reminder(emoji: "🔔", title: "Monthly 1st 09:30", detail: "",
+                                   intervalSeconds: 0, scheduleKind: .monthly, monthDays: [1],
+                                   timeHour: 9, timeMinute: 30)
+        let monthlyTwice = Reminder(emoji: "🔔", title: "Monthly 1st+15th 09:30", detail: "",
+                                    intervalSeconds: 0, scheduleKind: .monthly, monthDays: [1, 15],
+                                    timeHour: 9, timeMinute: 30)
+        let monthly31 = Reminder(emoji: "🔔", title: "Monthly 31st 08:00", detail: "",
+                                 intervalSeconds: 0, scheduleKind: .monthly, monthDays: [31],
+                                 timeHour: 8, timeMinute: 0)
+        for reminder in [weekly, monthlyOnce, monthlyTwice, monthly31] {
+            let next = store.debugNextFire(reminder)
+            let stamp = next.formatted(date: .complete, time: .shortened)
+            print("selftest: schedule \(reminder.title) -> \(stamp)")
+        }
+        NSApp.terminate(nil)
+    }
+
     /// Test: three cards that come together must all show, one after another.
     private func runQueueTest() {
         guard store.reminders.count >= 3 else { return }
@@ -148,8 +369,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func runSelfTest() {
+        for reminder in store.reminders {
+            let next = store.debugNextFire(reminder)
+            let stamp = next.formatted(date: .abbreviated, time: .shortened)
+            print("selftest: \(reminder.title) kind=\(reminder.scheduleKind.rawValue) confirm=\(reminder.needsConfirmation) next=\(stamp)")
+        }
         print("selftest: mascot loaded=\(Assets.mascot != nil), reminders=\(store.reminders.count), sharing=\(ScreenShareDetector.isSharing()), hideDuringShare=\(store.hideDuringScreenShare)")
         print("selftest: message=\(store.reminders.first?.detail ?? "-")")
+        if ProcessInfo.processInfo.environment["MB_E2E"] != nil {
+            runE2E()
+            return
+        }
         if ProcessInfo.processInfo.environment["MB_LOGIN_TEST"] != nil {
             print("selftest: login status before=\(SMAppService.mainApp.status.rawValue) enabled=\(LaunchAtLogin.isEnabled)")
             do {
@@ -167,7 +397,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             runQueueTest()
             return
         }
-        store.sendTest()
+        if ProcessInfo.processInfo.environment["MB_CONFIRM_TEST"] != nil {
+            runConfirmTest()
+            return
+        }
+        if ProcessInfo.processInfo.environment["MB_SCHEDULE_TEST"] != nil {
+            runScheduleTest()
+            return
+        }
+        if ProcessInfo.processInfo.environment["MB_RENDER_STICKY"] != nil,
+           let sticky = store.reminders.first(where: { $0.needsConfirmation }) {
+            panel.show(sticky, duration: 0.5, sticky: true)
+        } else {
+            store.sendTest()
+        }
         if ProcessInfo.processInfo.environment["MB_RENDER_SETTINGS"] != nil { openSettings() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             print("selftest: \(self.panel.diagnostics)")

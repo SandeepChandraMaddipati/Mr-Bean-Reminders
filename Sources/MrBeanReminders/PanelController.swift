@@ -14,11 +14,16 @@ final class PanelController {
     private struct QueuedCard {
         let reminder: Reminder
         let duration: TimeInterval
+        let sticky: Bool
     }
 
     /// Cards wait here, so two reminders that fall together both show up.
     private var queue: [QueuedCard] = []
     private var showingCard = false
+    /// The card on screen now waits for a Done click.
+    private var currentSticky = false
+    /// Guards the hide step, so it runs once even if the fade does not report back.
+    private var hideToken = 0
     /// Test hook: called for each card that goes on screen.
     var onPresent: ((String) -> Void)?
 
@@ -64,9 +69,9 @@ final class PanelController {
     // MARK: - Show
 
     /// Adds a card to the queue. Each card gets its own time on screen.
-    func show(_ reminder: Reminder, duration: TimeInterval = 3.0) {
+    func show(_ reminder: Reminder, duration: TimeInterval = 3.0, sticky: Bool = false) {
         queue.removeAll { $0.reminder.id == reminder.id }
-        queue.append(QueuedCard(reminder: reminder, duration: duration))
+        queue.append(QueuedCard(reminder: reminder, duration: duration, sticky: sticky))
         if queue.count > 4 { queue.removeFirst(queue.count - 4) }
         if !showingCard { presentNext() }
     }
@@ -78,13 +83,15 @@ final class PanelController {
         }
         let card = queue.removeFirst()
         showingCard = true
-        present(card.reminder, duration: card.duration)
+        present(card.reminder, duration: card.duration, sticky: card.sticky)
     }
 
-    private func present(_ reminder: Reminder, duration: TimeInterval) {
+    private func present(_ reminder: Reminder, duration: TimeInterval, sticky: Bool) {
+        currentSticky = sticky
         let view = ReminderCardView(
             reminder: reminder,
             duration: duration,
+            needsConfirmation: sticky,
             onClose: { [weak self] in self?.dismiss() },
             onDragStart: { [weak self] in self?.dragBegan() },
             onDragChange: { [weak self] translation in self?.dragMoved(translation) },
@@ -112,8 +119,10 @@ final class PanelController {
             }
         }
 
-        scheduleHide(after: duration)
-        AppLog.write("card up: \(reminder.title)")
+        if !sticky {
+            scheduleHide(after: duration)
+        }
+        AppLog.write("card up: \(reminder.title)\(sticky ? " (waits for Done)" : "")")
         onPresent?(reminder.title)
     }
 
@@ -125,30 +134,34 @@ final class PanelController {
     }
 
     private func hideCard() {
+        currentSticky = false
         guard panel.isVisible else {
             showingCard = false
             presentNext()
             return
         }
-        guard panel.alphaValue > 0.01 else {
-            panel.orderOut(nil)
-            showingCard = false
-            presentNext()
-            return
-        }
+        hideToken += 1
+        let token = hideToken
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.16
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self else { return }
-            Task { @MainActor in
-                if self.panel.alphaValue < 0.05 {
-                    self.panel.orderOut(nil)
-                }
-                self.showingCard = false
-                self.presentNext()
-            }
+            Task { @MainActor in self.finishHide(token) }
         })
+        // The fade may not report back on every Mac. Hide anyway, a little later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.finishHide(token)
+        }
+    }
+
+    private func finishHide(_ token: Int) {
+        guard token == hideToken else { return }
+        hideToken += 1
+        panel.alphaValue = 0
+        panel.orderOut(nil)
+        showingCard = false
+        presentNext()
     }
 
     func resetPosition() {
@@ -188,7 +201,7 @@ final class PanelController {
         dragStartOrigin = nil
         lastTranslation = .zero
         saveOrigin()
-        scheduleHide(after: 1.2)
+        if !currentSticky { scheduleHide(after: 1.2) }
     }
 
     // MARK: - Position
@@ -244,8 +257,17 @@ final class PanelController {
 
     var diagnostics: String {
         let frame = panel.frame
-        return "panel visible=\(panel.isVisible) frame=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) level=\(panel.level.rawValue) saved=\(savedPositionText)"
+        return "panel visible=\(panel.isVisible) alpha=\(String(format: "%.2f", panel.alphaValue)) sticky=\(currentSticky) frame=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) level=\(panel.level.rawValue) saved=\(savedPositionText)"
     }
+
+    /// Test helper: is a card on screen now.
+    var isCardVisible: Bool { panel.isVisible && panel.alphaValue > 0.01 }
+
+    /// Test helper: how other people see the card in a capture.
+    var debugSharingType: NSWindow.SharingType { panel.sharingType }
+
+    /// Test helper: the saved card place, as text.
+    var debugSavedPosition: String { savedPositionText }
 
     /// Test helper: move the card the same way the drag handle does.
     func testDrag(by translation: CGSize) {
